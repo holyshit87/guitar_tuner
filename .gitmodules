@@ -1,0 +1,3 @@
+[submodule "lib/tuner_library"]
+	path = lib/tuner_library
+	url = https://github.com/nvisal1/cpp-guitar-tuner-library.git
