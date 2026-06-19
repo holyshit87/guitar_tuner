@@ -43,14 +43,9 @@ void setup() {
     Frequenzen["B3"] = 246.9;
     Frequenzen["E4"] = 329.6;
 
-    
-
     delay(500); 
-
     OLED.init();
     Step.init();
-  
-    
   
 }
     
@@ -61,8 +56,5 @@ void loop(){
     I2S.fft(y_cf, sum_y);
     current_freq = I2S.mean(y_cf, sum_y);
     Step.move(500, 1, current_freq, Frequenzen); 
-
-
-    delay(100); // Kurze Atempause für den Prozessor
 
 }

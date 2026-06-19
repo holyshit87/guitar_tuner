@@ -108,80 +108,72 @@ void Audioprocessor::fft(float *y_cf, float *sum_y)
 }
 
 
-float Audioprocessor::frequency(float *y_cf, float *sum_y)
-
-{
+float Audioprocessor::frequency(float *y_cf, float *sum_y) {
     int half_samples = N_SAMPLES / 2;
-    // temporäres Array für das HPS-Ergebnis
     std::vector<float> hps(half_samples, 0.0f);
-
-    // Frequenzauflösung pro Bin (bei 16000Hz und z.B. 1024 Samples = 15.625 Hz)
     float bin_resolution = 16000.0 / N_SAMPLES;
 
-    // Eingrenzung auf Gitarrenbereich (ca. 70Hz bis 400Hz), um Rauschen zu killen
-    int min_bin = 65.0 / bin_resolution;
-    int max_bin = 4000.0 / bin_resolution;
-   
+    // 🔥 HPS-Bereich: Muss groß genug für Oberschwingungen sein!
+    // i*4 < half_samples → i < half_samples/4
+    int hps_max_bin = half_samples / 4;  // Bei N_SAMPLES=1024 → 128
 
-    // Sicherheitscheck für Arraygrenzen
-    if(min_bin < 1) min_bin = 1;
-    if(max_bin > half_samples / 3) max_bin = half_samples / 3; // Wegen Faktor 3 Stauchung
-
-    // HPS berechnen: Multipliziere das Originalspektrum mit seinen gestauchten Versionen
-
-    for (int i = min_bin; i < max_bin; i++) {
-        float orig  = sum_y[i];
-        float down2 = sum_y[i * 2];     // Erste Oberschwingung (Oktave)
-        float down3 = sum_y[i * 3];     // Zweite Oberschwingung
-        float down4 = sum_y[i * 4];
-
-        hps[i] = orig * down2 * down3 * down4;  // Der "magische" Multiplikator
+    // HPS berechnen (nur 3 Faktoren für Stabilität)
+    for (int i = 1; i < hps_max_bin; i++) {
+        hps[i] = sum_y[i] * sum_y[i * 2] * sum_y[i * 3];
     }
 
+    // 🎵 Suchbereich: NUR Gitarren-Grundfrequenzen (82Hz–330Hz)
+    int search_min_bin = max(1, (int)(70.0 / bin_resolution));    // Unter E2
+    int search_max_bin = min(hps_max_bin, (int)(350.0 / bin_resolution));  // Über E4
 
-    // Finde das Maximum im HPS-Spektrum statt im Originalspektrum
-
-    auto max_ptr = std::max_element(hps.begin() + min_bin, hps.begin() + max_bin);
+    // Maximum im Gitarrenbereich finden
+    auto max_ptr = std::max_element(hps.begin() + search_min_bin, hps.begin() + search_max_bin);
     int i = std::distance(hps.begin(), max_ptr);
     float max_value = *max_ptr;
 
+    // 🔇 Plausibilitätsprüfung (dB-Schwellwert)
+    float original_db = 10 * log10f(sum_y[i] + 1e-10);
 
-    // Plausibilitätsprüfung (wichtig, damit bei Stille nichts berechnet wird)
+    // 🎚️ Dynamischer Schwellwert: -30dB für leise Umgebungen, -20dB für laute
+    if (original_db > -20.0 && max_value > 1e-6) {
 
-    // Wir wandeln den Peak des Originalsignals kurz in dB um für deinen Schwellwert
+        // Parabolische Interpolation (mit Sicherheit)
+        if (i > 0 && i < half_samples - 1) {
+            float y1 = hps[i - 1];
+            float y2 = hps[i];
+            float y3 = hps[i + 1];
 
-    float original_db = 10 * log10f(sum_y[i] + 1e-6);
-
-
-    if (original_db > -30.0 && max_value > 0) {
-
-        // Parabolische Interpolation auf das HPS-Spektrum für Sub-Hz-Präzision
-        float y1 = hps[i - 1];
-        float y2 = hps[i];
-        float y3 = hps[i + 1];
-        float d = 0;
-
-        if ((y1 - 2 * y2 + y3) != 0) {
-            d = (y1 - y3) / (2 * (y1 - 2 * y2 + y3));
+            if (fabs(y1 - 2 * y2 + y3) > 1e-10) {
+                float d = (y1 - y3) / (2 * (y1 - 2 * y2 + y3));
+                if (d >= -0.5f && d <= 0.5f) {  // Nur sinnvolle Korrektur
+                    float precise_frequency = (i + d) * bin_resolution;
+                    Serial.printf("Frequenz: %.2f Hz (Bin: %d, dB: %.1f)\n", precise_frequency, i, original_db);
+                    return precise_frequency;
+                }
+            }
         }
 
-        float precise_frequency = (i + d) * bin_resolution;
-        Serial.printf("Gitarren-Frequenz (HPS-FFT): %.2f Hz (Original-Pegel: %.1fdB)\n", precise_frequency, original_db);
+        // Fallback: Rohwert ohne Interpolation
+        float precise_frequency = i * bin_resolution;
+        Serial.printf("Frequenz (raw): %.2f Hz (Bin: %d)\n", precise_frequency, i);
         return precise_frequency;
     }
 
-    else {
-        ESP_LOGE(TAG, "Kein klares Gitarrensignal!");
-        return 0;
-    }
+    return 0;  // Kein Signal
 }
 
 float Audioprocessor::mean(float *y_cf, float *sum_y){
     float freq = 0;
-    for(int i = 0; i < 500; i++)
-    {
-        freq += frequency(y_cf, sum_y);
+    int valid_count = 0;
+
+    for(int i = 0; i < 10; i++) {  // Maximal 10 Messungen
+        float f = frequency(y_cf, sum_y);
+        if (f > 0) {  // Nur gültige Frequenzen zählen
+            freq += f;
+            valid_count++;
+        }
+        delay(10);  // Kurze Pause zwischen Messungen
     }
 
-    return freq/500;
+    return valid_count > 0 ? freq / valid_count : 0;
 }

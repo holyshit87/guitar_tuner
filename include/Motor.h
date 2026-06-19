@@ -27,6 +27,10 @@ class Motor
 
     private:
         Display& OLED;
+        private:
+        float lastFreq = 0.0;
+        unsigned long lastMoveTime = 0;
+        int moveCounter = 0;
 
 };
 #endif

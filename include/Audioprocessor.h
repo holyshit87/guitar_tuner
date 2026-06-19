@@ -12,9 +12,14 @@
 
 class Audioprocessor{
 
+    private: 
+        float noiseFloor = -50.0;
+        float signalPeak = -60.0;
+
     public:
         Audioprocessor();
         Audioprocessor(const Audioprocessor& a);
+
 
         void i2s_data(float *buffer);
         void fft(float *y_cf, float *sum_y);
